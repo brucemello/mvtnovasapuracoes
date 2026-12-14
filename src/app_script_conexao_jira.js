@@ -49,6 +49,13 @@ const CONFIG = {
   // Feriados locais ou pontes, formato 'yyyy-MM-dd'
   FERIADOS_EXTRAS: [],
 
+  // Calendário especial: datas antecipadas de uma sprint (formato 'yyyy-MM-dd').
+  // Nesses dias a rotina automática faz o envio, a cobrança e a apuração indicados,
+  // e depois pula os disparos normais que ficariam repetidos (ex.: em janeiro).
+  ANTECIPACOES: [
+    { ref: '2026-12', entregasAte: '2026-12-20', envio: '2026-12-21', prazo: '2026-12-23', cobranca: '2026-12-23', apuracao: '2026-12-30' }
+  ],
+
   // Posição das colunas na planilha antiga de respostas (0 = coluna A)
   LEGADO_COLUNAS: { data: 0, email: 1, votado: 2, justificativa: 3 }
 };
@@ -57,6 +64,7 @@ const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julh
 const CABECALHO_HISTORICO = ['Referência', 'Data do voto', 'E-mail', 'Votado', 'Justificativa', 'ID resposta'];
 const PROP_REF_ATUAL = 'MVT_REF_ATUAL';
 const PROP_REF_INICIO = 'MVT_REF_INICIO'; // quando a rodada atual foi aberta (ISO)
+const PROP_REF_PRAZO = 'MVT_REF_PRAZO';   // {"ref":"2026-12","prazo":"2026-12-23"} da rodada atual
 
 /************************************************************
  * MENU
@@ -186,19 +194,48 @@ function instalarGatilhos_() {
  * ROTINA DIÁRIA (único gatilho)
  ************************************************************/
 function rotinaDiariaMVT() {
-  const hoje = new Date();
-  const n = numeroDiaUtilNoMes_(hoje);
-  if (n === 0) return; // fim de semana ou feriado
+  acoesDoDia_(new Date()).forEach(a => {
+    if (a.pular) { registrarLog_('MVT_ROTINA', 'AVISO', a.pular); return; }
+    if (a.tipo === 'envio') {
+      executarEtapaAutomatica_(`Envio do formulário da sprint ${a.ref}`, () => executarGeracaoMensalCore_(false, a.ref, a.antecipacao));
+    } else if (a.tipo === 'cobranca') {
+      executarEtapaAutomatica_('Cobrança de pendentes', () => verificarEEnviarLembretes_(false));
+    } else if (a.tipo === 'apuracao') {
+      executarEtapaAutomatica_(`Apuração ${a.tri.rotulo}`, () => processarApuracaoTrimestral_(false, a.tri));
+    }
+  });
+}
 
-  if (n === CONFIG.DIA_UTIL_ENVIO) {
-    executarEtapaAutomatica_('Geração mensal do formulário', () => executarGeracaoMensalCore_(false));
+// O que a rotina automática faz numa data: datas do calendário especial primeiro,
+// depois o calendário normal, pulando o que já foi feito antecipadamente.
+function acoesDoDia_(data) {
+  const dia = formatarData_(data, 'yyyy-MM-dd');
+  const acoes = [];
+  (CONFIG.ANTECIPACOES || []).forEach(a => {
+    if (a.envio === dia) acoes.push({ tipo: 'envio', ref: a.ref, antecipacao: a });
+    if (a.cobranca === dia) acoes.push({ tipo: 'cobranca' });
+    if (a.apuracao === dia) acoes.push({ tipo: 'apuracao', tri: trimestreDaRef_(a.ref) });
+  });
+  const tem = tipo => acoes.some(a => a.tipo === tipo);
+  const n = numeroDiaUtilNoMes_(data);
+  if (n === 0) return acoes;
+
+  if (n === CONFIG.DIA_UTIL_ENVIO && !tem('envio')) {
+    const ref = refMesAnterior_(data);
+    if (ref > refAtual_()) acoes.push({ tipo: 'envio', ref: ref });
+    else acoes.push({ tipo: 'envio', pular: `Envio automático pulado: a votação da sprint ${ref} já foi aberta.` });
   }
-  if (n === CONFIG.DIA_UTIL_COBRANCA) {
-    executarEtapaAutomatica_('Cobrança de pendentes', () => verificarEEnviarLembretes_(false));
+  if (n === CONFIG.DIA_UTIL_COBRANCA && !tem('cobranca')) {
+    if (!rodadaEncerrada_(data)) acoes.push({ tipo: 'cobranca' });
+    else acoes.push({ tipo: 'cobranca', pular: `Cobrança automática pulada: o prazo da sprint ${refAtual_()} terminou em ${prazoRodada_().split('-').reverse().join('/')}.` });
   }
-  if (n === CONFIG.DIA_UTIL_APURACAO && hoje.getMonth() % 3 === 0) {
-    executarEtapaAutomatica_('Apuração trimestral', () => processarApuracaoTrimestral_(false));
+  if (n === CONFIG.DIA_UTIL_APURACAO && data.getMonth() % 3 === 0 && !tem('apuracao')) {
+    const tri = trimestreFechado_(data);
+    const feita = PropertiesService.getScriptProperties().getProperty('MVT_APURACAO_' + tri.chave);
+    if (!feita) acoes.push({ tipo: 'apuracao', tri: tri });
+    else acoes.push({ tipo: 'apuracao', pular: `Apuração automática pulada: ${tri.rotulo} já foi apurado oficialmente em ${feita}.` });
   }
+  return acoes;
 }
 
 function executarEtapaAutomatica_(nomeEtapa, fn) {
@@ -223,15 +260,18 @@ function executarEtapaAutomatica_(nomeEtapa, fn) {
 /************************************************************
  * GERAÇÃO MENSAL (JIRA -> FORMS -> E-MAIL)
  ************************************************************/
-function executarGeracaoMensalCore_(modoTeste) {
-  const hoje = new Date();
-  const inicio = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
-  const fim = new Date(hoje.getFullYear(), hoje.getMonth(), 0);
+// ref (yyyy-MM) padrão = mês anterior; antecipacao = item de CONFIG.ANTECIPACOES
+function executarGeracaoMensalCore_(modoTeste, ref, antecipacao) {
+  ref = ref || refMesAnterior_(new Date());
+  const ano = parseInt(ref.substring(0, 4), 10), mes = parseInt(ref.substring(5, 7), 10) - 1;
+  const inicio = new Date(ano, mes, 1, 12);
+  const fim = new Date(ano, mes + 1, 0, 12);
   return processarVotacaoMVT({
-    tituloSprint: `Sprint ${MESES[inicio.getMonth()]}`,
+    tituloSprint: `Sprint ${MESES[mes]}`,
     projetos: CONFIG.PROJETOS_PADRAO,
     dataInicio: formatarData_(inicio, 'yyyy-MM-dd'),
-    dataFim: formatarData_(fim, 'yyyy-MM-dd'),
+    dataFim: (antecipacao && antecipacao.entregasAte) || formatarData_(fim, 'yyyy-MM-dd'),
+    prazo: antecipacao ? antecipacao.prazo : '',
     modoTeste: modoTeste
   });
 }
@@ -261,7 +301,9 @@ function processarVotacaoMVT(dadosForm) {
     // 2) Prazo
     let dataEnvio = new Date();
     if (dadosForm.dataEnvioSimulada) dataEnvio = new Date(dadosForm.dataEnvioSimulada + 'T12:00:00');
-    const dataLimiteStr = formatarData_(calcularPrazoDiasUteis_(dataEnvio, CONFIG.PRAZO_DIAS_UTEIS), 'dd/MM');
+    if (dadosForm.prazo && !/^\d{4}-\d{2}-\d{2}$/.test(dadosForm.prazo)) throw new Error('Prazo inválido.');
+    const dataLimite = dadosForm.prazo ? new Date(dadosForm.prazo + 'T12:00:00') : calcularPrazoDiasUteis_(dataEnvio, CONFIG.PRAZO_DIAS_UTEIS);
+    const dataLimiteStr = formatarData_(dataLimite, 'dd/MM');
 
     const dataRef = new Date(dataInicio + 'T12:00:00');
     const nomeMes = MESES[dataRef.getMonth()];
@@ -284,6 +326,8 @@ function processarVotacaoMVT(dadosForm) {
     atualizarSecaoFormulario_(tituloSprint, entregas.texto, novaRodada);
     PropertiesService.getScriptProperties().setProperty(PROP_REF_ATUAL, novaRef);
     if (novaRodada) PropertiesService.getScriptProperties().setProperty(PROP_REF_INICIO, new Date().toISOString());
+    PropertiesService.getScriptProperties().setProperty(PROP_REF_PRAZO, JSON.stringify({ ref: novaRef, prazo: formatarData_(dataLimite, 'yyyy-MM-dd') }));
+    try { FormApp.openById(CONFIG.GOOGLE_FORM_ID).setAcceptingResponses(true); } catch (e) {} // reabre se a apuração anterior fechou
 
     enviarEmailMvt_(nomeMes, ano, dataLimiteStr, false, '');
 
@@ -632,10 +676,37 @@ function trimestreDaRef_(ref) {
 }
 
 // Calcula o resultado do último trimestre fechado. Usada pelo fechamento e pelos e-mails de reconhecimento.
-function apurarTrimestre_(hoje) {
+function apurarTrimestre_(hoje, tri) {
   // Garante que a rodada em andamento também esteja no Histórico (não apaga nada)
   arquivarRespostasAtuais_();
-  return apurarPeriodo_(trimestreFechado_(hoje), lerHistorico_(), lerTime_());
+  return apurarPeriodo_(tri || ultimoTrimestreEncerrado_(hoje), lerHistorico_(), lerTime_());
+}
+
+// Prazo (yyyy-MM-dd) da rodada aberta: o gravado no envio oficial ou 3 dias úteis após a abertura
+function prazoRodada_() {
+  const ref = refAtual_();
+  try {
+    const salvo = JSON.parse(PropertiesService.getScriptProperties().getProperty(PROP_REF_PRAZO) || 'null');
+    if (salvo && salvo.ref === ref && salvo.prazo) return salvo.prazo;
+  } catch (e) {}
+  return formatarData_(calcularPrazoDiasUteis_(inicioRodada_(ref), CONFIG.PRAZO_DIAS_UTEIS), 'yyyy-MM-dd');
+}
+
+function rodadaEncerrada_(data) {
+  return formatarData_(data, 'yyyy-MM-dd') > prazoRodada_();
+}
+
+// Um trimestre está encerrado quando a votação da sua última sprint terminou
+function trimestreEncerrado_(tri, data) {
+  const ref = refAtual_();
+  if (ref > tri.refs[2]) return true;
+  return ref === tri.refs[2] && rodadaEncerrada_(data || new Date());
+}
+
+// Último trimestre com votação encerrada (considera antecipações, ex.: dezembro apurado em dezembro)
+function ultimoTrimestreEncerrado_(data) {
+  const atual = trimestreDaRef_(refAtual_());
+  return trimestreEncerrado_(atual, data) ? atual : trimestreFechado_(data);
 }
 
 // Cálculo puro de um trimestre qualquer (usado também pela Central MVT)
@@ -682,10 +753,10 @@ function apurarPeriodo_(tri, historico, time) {
            votosPorRef: votosPorRef, ranking: ranking, lideres: lideres, empate: empate };
 }
 
-function processarApuracaoTrimestral_(modoTeste) {
+function processarApuracaoTrimestral_(modoTeste, triEscolhido) {
   try {
     const hoje = new Date();
-    const ap = apurarTrimestre_(hoje);
+    const ap = apurarTrimestre_(hoje, triEscolhido);
     const tri = ap.tri, validos = ap.validos, anonimos = ap.anonimos, duplicados = ap.duplicados;
     const autovotos = ap.autovotos, votosPorRef = ap.votosPorRef, ranking = ap.ranking;
     const lideres = ap.lideres, empate = ap.empate;
@@ -693,8 +764,8 @@ function processarApuracaoTrimestral_(modoTeste) {
     // Avisos
     const avisos = [];
     tri.refs.forEach(r => { if (votosPorRef[r] === 0) avisos.push(`Sem votos registrados para a sprint ${r}.`); });
-    if (hoje.getMonth() % 3 === 0 && diasUteisDecorridos_(hoje) < CONFIG.DIA_UTIL_APURACAO) {
-      avisos.push(`A votação da sprint ${tri.refs[2]} ainda pode estar aberta: este resultado é parcial.`);
+    if (!trimestreEncerrado_(tri, hoje)) {
+      avisos.push(`A votação da sprint ${tri.refs[2]} ainda está aberta: este resultado é parcial.`);
     }
     if (anonimos.length > 0) avisos.push(`${anonimos.length} voto(s) sem e-mail: não foi possível checar duplicidade/autovoto neles.`);
     if (empate) avisos.push('Houve empate: o desempate precisa ser decidido manualmente.');
@@ -729,6 +800,13 @@ function processarApuracaoTrimestral_(modoTeste) {
       : `Vencedor: ${ranking[0].nome} com ${ranking[0].votos} votos.`;
     const msg = `${tri.rotulo}: ${resumo} ${validos.length} votos válidos. Detalhes enviados para ${CONFIG.EMAIL_GESTOR}.`;
     registrarLog_('MVT_APURACAO', modoTeste ? 'TESTE' : 'SUCESSO', msg);
+    if (!modoTeste) {
+      PropertiesService.getScriptProperties().setProperty('MVT_APURACAO_' + tri.chave, formatarData_(hoje, 'dd/MM/yyyy'));
+      // Resultado oficial apurado: a votação da última sprint do trimestre fecha até o próximo envio
+      if (refAtual_() === tri.refs[2]) {
+        try { FormApp.openById(CONFIG.GOOGLE_FORM_ID).setAcceptingResponses(false); } catch (e) {}
+      }
+    }
     return { sucesso: true, msg: msg };
   } catch (e) {
     registrarLog_('MVT_APURACAO', 'ERRO', e.message);
@@ -774,7 +852,7 @@ function enviarReconhecimentosOficial() {
 
     let aviso = `Trimestre: ${ap.tri.rotulo}\nVencedor: ${vencedor.nome} (${vencedor.votos} votos)\nIndicados que também receberão e-mail: ${ap.ranking.length - 1}\n`;
     if (semEmail.length) aviso += `\n⚠️ Sem e-mail na aba TIME (não receberão): ${semEmail.join(', ')}\n`;
-    if (hoje.getMonth() % 3 === 0 && diasUteisDecorridos_(hoje) < CONFIG.DIA_UTIL_APURACAO) aviso += `\n⚠️ A votação da sprint ${ap.tri.refs[2]} ainda pode estar aberta: o resultado pode mudar.\n`;
+    if (!trimestreEncerrado_(ap.tri, hoje)) aviso += `\n⚠️ A votação da sprint ${ap.tri.refs[2]} ainda está aberta: o resultado pode mudar.\n`;
     if (props.getProperty(chaveEnvio)) aviso += `\n⚠️ Estes e-mails JÁ foram enviados em ${props.getProperty(chaveEnvio)}.\n`;
     if (!confirmar_(aviso + '\nEnviar os e-mails agora para as pessoas?')) return;
 

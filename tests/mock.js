@@ -33,7 +33,7 @@ const ctx={console,
  Session:{getScriptTimeZone:()=>''},
  SpreadsheetApp:{getActiveSpreadsheet:()=>ctx.semPlanilhaAtiva?null:ss,openById:()=>ss},
  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]||null,setProperty:(k,v)=>props[k]=v})},
- FormApp:{openById:()=>({getResponses:()=>ctx.respostasForm,getPublishedUrl:()=>'https://docs.google.com/forms/d/e/x/viewform',canEditResponse:()=>ctx.formEditavel,setAllowResponseEdits:v=>{ctx.formEditavel=v;}}),ItemType:{LIST:'LIST',MULTIPLE_CHOICE:'MC',PARAGRAPH_TEXT:'P',TEXT:'T'}},
+ FormApp:{openById:()=>({getResponses:()=>ctx.respostasForm,getPublishedUrl:()=>'https://docs.google.com/forms/d/e/x/viewform',canEditResponse:()=>ctx.formEditavel,setAllowResponseEdits:v=>{ctx.formEditavel=v;},setAcceptingResponses:v=>{ctx.formAberto=v;}}),ItemType:{LIST:'LIST',MULTIPLE_CHOICE:'MC',PARAGRAPH_TEXT:'P',TEXT:'T'}},
  MailApp:{sendEmail:o=>ctx.enviados.push(o)},enviados:[],respostasForm:[],formEditavel:true,sheets,props};
 vm.createContext(ctx);
 ctx.Date=Date;

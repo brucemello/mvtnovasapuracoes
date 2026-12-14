@@ -56,7 +56,7 @@ function centralCarregar() {
     const tri = chaves[chave];
     const item = {
       chave: chave, rotulo: tri.rotulo, refs: tri.refs,
-      status: chave >= chaveAndamento ? 'andamento' : 'fechado',
+      status: trimestreEncerrado_(tri, hoje) ? 'fechado' : 'andamento',
       ranking: [], votosPorRef: {}, validos: 0, duplicados: 0, autovotos: 0,
       empate: false, lideres: [], erro: '',
       oficial: oficiais[chave] || null,
@@ -101,11 +101,12 @@ function centralCarregar() {
     })),
     trimestres: trimestres,
     envios: envios,
-    proximas: {
-      envio: proximaDataDiaUtil_(hoje, CONFIG.DIA_UTIL_ENVIO, false),
-      cobranca: proximaDataDiaUtil_(hoje, CONFIG.DIA_UTIL_COBRANCA, false),
-      apuracao: proximaDataDiaUtil_(hoje, CONFIG.DIA_UTIL_APURACAO, true)
-    }
+    proximas: proximosDisparos_(hoje),
+    prazoRodada: prazoRodada_().split('-').reverse().join('/'),
+    calendarioEspecial: (CONFIG.ANTECIPACOES || []).filter(a => a.apuracao >= formatarData_(hoje, 'yyyy-MM-dd')).map(a => {
+      const f = d => d ? d.split('-').reverse().join('/') : '';
+      return { ref: a.ref, envio: f(a.envio), prazo: f(a.prazo), cobranca: f(a.cobranca), apuracao: f(a.apuracao), entregasAte: f(a.entregasAte) };
+    })
   };
 }
 
@@ -124,13 +125,15 @@ function ehData_(v) {
   return !!v && typeof v.getTime === 'function' && !isNaN(v.getTime());
 }
 
-function proximaDataDiaUtil_(aPartirDe, n, soTrimestral) {
+// Próxima data em que a rotina automática realmente executa cada tipo (antecipações e pulos incluídos)
+function proximosDisparos_(aPartirDe) {
+  const r = { envio: '', cobranca: '', apuracao: '' };
   const d = new Date(aPartirDe.getFullYear(), aPartirDe.getMonth(), aPartirDe.getDate(), 12);
-  for (let i = 0; i < 130; i++) {
-    if ((!soTrimestral || d.getMonth() % 3 === 0) && numeroDiaUtilNoMes_(d) === n) return formatarData_(d, 'dd/MM/yyyy');
+  for (let i = 0; i < 130 && (!r.envio || !r.cobranca || !r.apuracao); i++) {
+    acoesDoDia_(d).forEach(a => { if (!a.pular && !r[a.tipo]) r[a.tipo] = formatarData_(d, 'dd/MM/yyyy'); });
     d.setDate(d.getDate() + 1);
   }
-  return '';
+  return r;
 }
 
 function lerLogsEnvios_() {
@@ -242,7 +245,7 @@ function centralReconhecimento(opcoes) {
     }
 
     // Oficial só depois que a votação da última sprint do trimestre terminou
-    if (tri.chave >= trimestreDaRef_(refAtual_()).chave) {
+    if (!trimestreEncerrado_(tri, new Date())) {
       throw new Error(`O trimestre ${tri.rotulo} ainda está em andamento: o envio oficial fica liberado depois que a votação da sprint ${tri.refs[2]} terminar. Use o teste para conferir.`);
     }
 

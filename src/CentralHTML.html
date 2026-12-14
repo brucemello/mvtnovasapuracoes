@@ -225,7 +225,11 @@
             <div class="campo"><label>Entregas de</label><input type="date" id="nInicio"></div>
             <div class="campo"><label>até</label><input type="date" id="nFim"></div>
           </div>
-          <div class="campo"><label>Simular data de envio (opcional)</label><input type="date" id="nSimulada"></div>
+          <div class="grade g2" style="gap:10px">
+            <div class="campo"><label>Prazo de resposta (opcional)</label><input type="date" id="nPrazo"></div>
+            <div class="campo"><label>Simular data de envio (opcional)</label><input type="date" id="nSimulada"></div>
+          </div>
+          <div class="peq muted" style="margin:-6px 0 8px">Sem prazo informado: 3 dias úteis após o envio.</div>
           <div class="modo"><b>🧪 Modo teste</b><input type="checkbox" id="nTeste" checked style="transform:scale(1.3)"></div>
           <div class="peq muted" id="nModoDesc"></div>
           <div class="acoes"><button class="btn btn-pri" id="btnFormulario">Executar</button></div>
@@ -379,10 +383,14 @@ function kpi(rot, val, det, destaque) {
 function renderGeral() {
   var aviso = limpar($('avisoGeral'));
   if (D.avisoArquivo) aviso.appendChild(el('div', { class: 'aviso', text: D.avisoArquivo }));
+  (D.calendarioEspecial || []).forEach(function (c) {
+    aviso.appendChild(el('div', { class: 'aviso', text: '📅 Calendário especial da sprint ' + refLonga(c.ref) + ': envio em ' + c.envio + ' (entregas até ' + c.entregasAte + '), prazo ' + c.prazo +
+      ', cobrança ' + c.cobranca + ' e apuração ' + c.apuracao + '. Os disparos normais repetidos do mês seguinte são pulados.' }));
+  });
   var p = participacao(D.refAtual), n = D.time.length, pct = n ? Math.round(p.resp.length / n * 100) : 0;
   var uv = ultimoVencedor();
   var k = limpar($('kpis'));
-  k.appendChild(kpi('Rodada aberta', 'Sprint ' + refLonga(D.refAtual), p.total + ' voto(s) recebido(s)', true));
+  k.appendChild(kpi('Rodada aberta', 'Sprint ' + refLonga(D.refAtual), p.total + ' voto(s) recebido(s) · prazo ' + D.prazoRodada, true));
   k.appendChild(kpi('Participação da rodada', p.resp.length + ' de ' + n, pct + '% do time · ' + p.pend.length + ' pendente(s)'));
   k.appendChild(kpi('Próximos disparos', D.proximas.envio || '—', 'Cobrança ' + (D.proximas.cobranca || '—') + ' · Apuração ' + (D.proximas.apuracao || '—')));
   k.appendChild(kpi('Último MVT', uv ? uv.nome : '—', uv ? uv.rotulo + (uv.votos ? ' · ' + uv.votos + ' votos' : '') : 'Nenhum trimestre fechado'));
@@ -635,7 +643,7 @@ function acaoFormulario() {
   var dados = {
     tituloSprint: $('nTitulo').value,
     projetos: Array.prototype.map.call(document.querySelectorAll('#nProjetos input:checked'), function (c) { return c.value; }),
-    dataInicio: $('nInicio').value, dataFim: $('nFim').value, dataEnvioSimulada: $('nSimulada').value,
+    dataInicio: $('nInicio').value, dataFim: $('nFim').value, dataEnvioSimulada: $('nSimulada').value, prazo: $('nPrazo').value,
     modoTeste: $('nTeste').checked
   };
   if (dados.modoTeste) return chamar('centralDispararFormulario', dados, botao);
