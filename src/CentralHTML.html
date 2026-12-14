@@ -33,6 +33,7 @@
   .g4 { grid-template-columns: repeat(4, 1fr); }
   .g3 { grid-template-columns: repeat(3, 1fr); }
   .g2 { grid-template-columns: 1fr 1fr; }
+  .grade > * { min-width: 0; }
   .card { background: var(--card); border: 1px solid var(--linha); border-radius: 10px; padding: 16px; }
   .kpi .rot { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--suave); }
   .kpi .val { font-size: 22px; font-weight: 700; margin-top: 6px; }
@@ -134,6 +135,7 @@
     <button data-v="ganhadores">🏅 Ganhadores</button>
     <button data-v="envios">📨 Histórico de envios</button>
     <button data-v="novo">🚀 Novos envios</button>
+    <button data-v="calendario">📅 Calendário</button>
     <div class="rodape">
       <div id="atualizado"></div>
       <a href="#" id="recarregar">↻ Atualizar dados</a><br>
@@ -210,6 +212,33 @@
         <div class="muted" id="contEnv" style="padding-bottom:8px"></div>
       </div>
       <div class="tabela"><table><thead><tr><th style="width:130px">Data</th><th style="width:150px">Tipo</th><th style="width:80px">Modo</th><th>Detalhe</th></tr></thead><tbody id="tbEnv"></tbody></table></div>
+    </section>
+
+    <!-- CALENDÁRIO -->
+    <section id="v-calendario" class="oculto">
+      <h1>Calendário especial</h1>
+      <p class="desc">Antecipe a votação e a apuração de uma sprint (ex.: fim de ano). Nas datas cadastradas a rotina automática envia, cobra e apura; os disparos normais que ficariam repetidos são pulados.</p>
+      <div class="grade g2">
+        <div>
+          <div class="card" style="margin-bottom:14px"><h2>Próximas datas especiais</h2><div id="calProximas"></div></div>
+          <div class="card"><h2>Cadastradas</h2><div id="calLista"></div></div>
+        </div>
+        <div class="card">
+          <h2 id="calTitulo">Nova antecipação</h2>
+          <div class="grade g2" style="gap:10px">
+            <div class="campo"><label>Sprint (mês)</label><input type="month" id="cRef"></div>
+            <div class="campo"><label>Entregas do Jira até</label><input type="date" id="cEntregas"></div>
+            <div class="campo"><label>Envio do formulário</label><input type="date" id="cEnvio"></div>
+            <div class="campo"><label>Prazo de resposta</label><input type="date" id="cPrazo"></div>
+            <div class="campo"><label>Cobrança (opcional)</label><input type="date" id="cCobranca"></div>
+            <div class="campo"><label>Apuração (opcional)</label><input type="date" id="cApuracao"></div>
+          </div>
+          <div class="campo"><label>Observação</label><input type="text" id="cObs" placeholder="Ex.: ganhador no portal até 30/12"></div>
+          <div class="modo"><b>🔁 Repetir todo ano</b><input type="checkbox" id="cRepetir" style="transform:scale(1.3)"></div>
+          <div class="peq muted">Repetindo, as mesmas datas valem nos anos seguintes. Se caírem em fim de semana ou feriado, passam para o dia útil anterior. A apuração só pode ser antecipada na última sprint do trimestre.</div>
+          <div class="acoes"><button class="btn btn-pri" id="cSalvar">Salvar</button><button class="btn btn-sec" id="cLimpar">Limpar</button></div>
+        </div>
+      </div>
     </section>
 
     <!-- NOVOS ENVIOS -->
@@ -363,7 +392,7 @@ function renderTudo() {
   $('atualizado').textContent = 'Atualizado em ' + D.geradoEm;
   $('linkForm').href = D.formUrl || '#';
   document.querySelectorAll('.emailGestor').forEach(function (s) { s.textContent = D.emailGestor; });
-  renderGeral(); prepararRespostas(); prepararParticipacao(); prepararTrimestres(); renderHall(); prepararEnvios(); prepararNovo();
+  renderGeral(); prepararRespostas(); prepararParticipacao(); prepararTrimestres(); renderHall(); prepararEnvios(); prepararNovo(); renderCalendario();
 }
 
 /* ---------- visão geral ---------- */
@@ -383,9 +412,12 @@ function kpi(rot, val, det, destaque) {
 function renderGeral() {
   var aviso = limpar($('avisoGeral'));
   if (D.avisoArquivo) aviso.appendChild(el('div', { class: 'aviso', text: D.avisoArquivo }));
-  (D.calendarioEspecial || []).forEach(function (c) {
-    aviso.appendChild(el('div', { class: 'aviso', text: '📅 Calendário especial da sprint ' + refLonga(c.ref) + ': envio em ' + c.envio + ' (entregas até ' + c.entregasAte + '), prazo ' + c.prazo +
-      ', cobrança ' + c.cobranca + ' e apuração ' + c.apuracao + '. Os disparos normais repetidos do mês seguinte são pulados.' }));
+  (D.calendario.proximas || []).filter(function (c) {
+    var p = c.envio.split('/'); return (new Date(+p[2], +p[1] - 1, +p[0]) - new Date()) / 864e5 <= 60; // só os próximos 60 dias
+  }).forEach(function (c) {
+    aviso.appendChild(el('div', { class: 'aviso', style: 'cursor:pointer', onclick: function () { mostrar('calendario'); },
+      text: '📅 Calendário especial da sprint ' + refLonga(c.ref) + ': envio em ' + c.envio + (c.entregasAte ? ' (entregas até ' + c.entregasAte + ')' : '') + ', prazo ' + c.prazo +
+      (c.cobranca ? ', cobrança ' + c.cobranca : '') + (c.apuracao ? ' e apuração ' + c.apuracao : '') + '. Os disparos normais repetidos são pulados.' }));
   });
   var p = participacao(D.refAtual), n = D.time.length, pct = n ? Math.round(p.resp.length / n * 100) : 0;
   var uv = ultimoVencedor();
@@ -409,7 +441,7 @@ function renderGeral() {
   lista.forEach(function (e) {
     rc.appendChild(el('div', { style: 'display:flex;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--linha)' }, [
       el('span', { class: 'muted peq', style: 'width:96px;flex:none', text: e.data }), el('b', { style: 'width:130px;flex:none', text: e.tipo }), tagModo(e.modo),
-      el('span', { class: 'muted peq', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap', text: e.detalhe, title: e.detalhe })
+      el('span', { class: 'muted peq', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1', text: e.detalhe, title: e.detalhe })
     ]));
   });
 }
@@ -661,6 +693,52 @@ function acaoSimples(acao, botao) {
   if (acao === 'historico') return chamar('centralGravarHistorico', null, botao);
   if (acao === 'apuracao') return confirmar('Fechamento oficial', 'Apurar o último trimestre fechado e enviar o resultado para você (registro oficial na aba Logs)?', null, function () { chamar('centralApuracao', false, botao); });
 }
+
+/* ---------- calendário ---------- */
+var calEditando = '';
+function fmt(iso) { return iso ? iso.split('-').reverse().join('/') : '—'; }
+function renderCalendario() {
+  var p = limpar($('calProximas'));
+  if (!D.calendario.proximas.length) p.appendChild(el('div', { class: 'muted', text: 'Nenhuma data especial pela frente: vale o calendário normal.' }));
+  D.calendario.proximas.forEach(function (c) {
+    p.appendChild(el('div', { style: 'padding:8px 0;border-bottom:1px solid var(--linha)' }, [
+      el('b', { text: 'Sprint ' + refLonga(c.ref) }), c.repeticao ? el('span', { class: 'tag t-oficial', style: 'margin-left:6px', text: 'repetição anual' }) : null,
+      el('div', { class: 'muted peq', text: 'Envio ' + c.envio + ' · prazo ' + c.prazo + (c.cobranca ? ' · cobrança ' + c.cobranca : '') + (c.apuracao ? ' · apuração ' + c.apuracao : '') + (c.entregasAte ? ' · entregas até ' + c.entregasAte : '') })
+    ]));
+  });
+  var l = limpar($('calLista'));
+  if (!D.calendario.cadastro.length) l.appendChild(el('div', { class: 'muted', text: 'Nenhuma antecipação cadastrada.' }));
+  D.calendario.cadastro.forEach(function (a) {
+    l.appendChild(el('div', { style: 'display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--linha)' }, [
+      el('div', null, [el('b', { text: 'Sprint ' + refLonga(a.ref) }), a.repetir ? el('span', { class: 'tag t-ok', style: 'margin-left:6px', text: 'todo ano' }) : null,
+        el('div', { class: 'muted peq', text: 'Envio ' + fmt(a.envio) + ' · prazo ' + fmt(a.prazo) + ' · cobrança ' + fmt(a.cobranca) + ' · apuração ' + fmt(a.apuracao) }),
+        a.obs ? el('div', { class: 'muted peq', text: a.obs }) : null]),
+      el('div', { style: 'display:flex;gap:6px;align-items:start' }, [
+        el('button', { class: 'btn btn-sec', text: 'Editar', onclick: function () { editarAntecipacao(a); } }),
+        el('button', { class: 'btn btn-sec', text: 'Excluir', onclick: function () {
+          var b = this;
+          confirmar('Excluir antecipação', 'Remover as datas especiais da sprint ' + refLonga(a.ref) + (a.repetir ? ' (e as repetições dos próximos anos)' : '') + '? Volta a valer o calendário normal.', null,
+            function () { chamar('centralExcluirAntecipacao', a.ref, b); }, 'Excluir');
+        } })
+      ])
+    ]));
+  });
+}
+function editarAntecipacao(a) {
+  calEditando = a ? a.ref : '';
+  $('calTitulo').textContent = a ? 'Editar sprint ' + refLonga(a.ref) : 'Nova antecipação';
+  $('cRef').value = a ? a.ref : ''; $('cEntregas').value = a ? a.entregasAte : ''; $('cEnvio').value = a ? a.envio : '';
+  $('cPrazo').value = a ? a.prazo : ''; $('cCobranca').value = a ? a.cobranca : ''; $('cApuracao').value = a ? a.apuracao : '';
+  $('cObs').value = a ? a.obs : ''; $('cRepetir').checked = a ? !!a.repetir : false;
+}
+$('cLimpar').onclick = function () { editarAntecipacao(null); };
+$('cSalvar').onclick = function () {
+  var b = this;
+  chamar('centralSalvarAntecipacao', {
+    ref: $('cRef').value, entregasAte: $('cEntregas').value, envio: $('cEnvio').value, prazo: $('cPrazo').value,
+    cobranca: $('cCobranca').value, apuracao: $('cApuracao').value, obs: $('cObs').value, repetir: $('cRepetir').checked, refOriginal: calEditando
+  }, b, function (r) { if (r && r.sucesso) editarAntecipacao(null); });
+};
 
 carregar();
 </script>

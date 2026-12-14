@@ -103,10 +103,7 @@ function centralCarregar() {
     envios: envios,
     proximas: proximosDisparos_(hoje),
     prazoRodada: prazoRodada_().split('-').reverse().join('/'),
-    calendarioEspecial: (CONFIG.ANTECIPACOES || []).filter(a => a.apuracao >= formatarData_(hoje, 'yyyy-MM-dd')).map(a => {
-      const f = d => d ? d.split('-').reverse().join('/') : '';
-      return { ref: a.ref, envio: f(a.envio), prazo: f(a.prazo), cobranca: f(a.cobranca), apuracao: f(a.apuracao), entregasAte: f(a.entregasAte) };
-    })
+    calendario: centralCalendario()
   };
 }
 
@@ -128,9 +125,19 @@ function ehData_(v) {
 // Próxima data em que a rotina automática realmente executa cada tipo (antecipações e pulos incluídos)
 function proximosDisparos_(aPartirDe) {
   const r = { envio: '', cobranca: '', apuracao: '' };
+  const est = { ref: refAtual_(), prazo: prazoRodada_(), apuradas: {} }; // avança junto com a simulação
   const d = new Date(aPartirDe.getFullYear(), aPartirDe.getMonth(), aPartirDe.getDate(), 12);
   for (let i = 0; i < 130 && (!r.envio || !r.cobranca || !r.apuracao); i++) {
-    acoesDoDia_(d).forEach(a => { if (!a.pular && !r[a.tipo]) r[a.tipo] = formatarData_(d, 'dd/MM/yyyy'); });
+    const dia = formatarData_(d, 'dd/MM/yyyy');
+    acoesDoDia_(d, est).forEach(a => {
+      if (a.pular) return;
+      if (!r[a.tipo]) r[a.tipo] = dia;
+      if (a.tipo === 'envio') {
+        est.ref = a.ref;
+        est.prazo = a.antecipacao ? a.antecipacao.prazo : formatarData_(calcularPrazoDiasUteis_(d, CONFIG.PRAZO_DIAS_UTEIS), 'yyyy-MM-dd');
+      }
+      if (a.tipo === 'apuracao') est.apuradas[a.tri.chave] = dia;
+    });
     d.setDate(d.getDate() + 1);
   }
   return r;
@@ -141,7 +148,7 @@ function lerLogsEnvios_() {
   if (!aba || aba.getLastRow() < 1) return [];
   const tipos = {
     MVT_MENSAL: 'Formulário mensal', MVT_COBRANCA: 'Cobrança', MVT_APURACAO: 'Apuração',
-    MVT_RECONHECIMENTO: 'Reconhecimento', MVT_ROTINA: 'Rotina automática', MVT_IMPLANTACAO: 'Implantação'
+    MVT_RECONHECIMENTO: 'Reconhecimento', MVT_ROTINA: 'Rotina automática', MVT_IMPLANTACAO: 'Implantação', MVT_CALENDARIO: 'Calendário'
   };
   return aba.getRange(1, 1, aba.getLastRow(), 4).getValues()
     .filter(l => ehData_(l[0]) && tipos[String(l[1])])

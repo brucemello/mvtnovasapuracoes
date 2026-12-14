@@ -49,9 +49,8 @@ const CONFIG = {
   // Feriados locais ou pontes, formato 'yyyy-MM-dd'
   FERIADOS_EXTRAS: [],
 
-  // Calendário especial: datas antecipadas de uma sprint (formato 'yyyy-MM-dd').
-  // Nesses dias a rotina automática faz o envio, a cobrança e a apuração indicados,
-  // e depois pula os disparos normais que ficariam repetidos (ex.: em janeiro).
+  // Calendário especial: agora é configurado na Central (aba Calendário) e fica na aba "Calendario".
+  // Esta lista só é usada para criar a aba na primeira vez.
   ANTECIPACOES: [
     { ref: '2026-12', entregasAte: '2026-12-20', envio: '2026-12-21', prazo: '2026-12-23', cobranca: '2026-12-23', apuracao: '2026-12-30' }
   ],
@@ -208,13 +207,29 @@ function rotinaDiariaMVT() {
 
 // O que a rotina automática faz numa data: datas do calendário especial primeiro,
 // depois o calendário normal, pulando o que já foi feito antecipadamente.
-function acoesDoDia_(data) {
+function acoesDoDia_(data, estado) {
+  // estado = { ref, prazo, apuradas } permite simular dias futuros (Central); sem ele, usa o estado real
+  const est = estado || { ref: refAtual_(), prazo: prazoRodada_(), apuradas: {} };
+  const apuradaEm = chave => est.apuradas[chave] || PropertiesService.getScriptProperties().getProperty('MVT_APURACAO_' + chave);
   const dia = formatarData_(data, 'yyyy-MM-dd');
+  const encerrada = dia > est.prazo;
   const acoes = [];
-  (CONFIG.ANTECIPACOES || []).forEach(a => {
-    if (a.envio === dia) acoes.push({ tipo: 'envio', ref: a.ref, antecipacao: a });
-    if (a.cobranca === dia) acoes.push({ tipo: 'cobranca' });
-    if (a.apuracao === dia) acoes.push({ tipo: 'apuracao', tri: trimestreDaRef_(a.ref) });
+  antecipacoesPerto_(data).forEach(a => {
+    const rotulo = `(calendário especial da sprint ${a.ref})`;
+    if (a.envio === dia) {
+      if (a.ref > est.ref) acoes.push({ tipo: 'envio', ref: a.ref, antecipacao: a });
+      else acoes.push({ tipo: 'envio', pular: `Envio antecipado pulado ${rotulo}: a votação da sprint ${a.ref} já foi aberta.` });
+    }
+    if (a.cobranca === dia) {
+      if (est.ref === a.ref && !encerrada) acoes.push({ tipo: 'cobranca' });
+      else acoes.push({ tipo: 'cobranca', pular: `Cobrança antecipada pulada ${rotulo}: a rodada aberta é ${est.ref} ou o prazo já passou.` });
+    }
+    if (a.apuracao === dia) {
+      const tri = trimestreDaRef_(a.ref);
+      const feita = apuradaEm(tri.chave);
+      if (!feita) acoes.push({ tipo: 'apuracao', tri: tri });
+      else acoes.push({ tipo: 'apuracao', pular: `Apuração antecipada pulada ${rotulo}: ${tri.rotulo} já foi apurado em ${feita}.` });
+    }
   });
   const tem = tipo => acoes.some(a => a.tipo === tipo);
   const n = numeroDiaUtilNoMes_(data);
@@ -222,16 +237,16 @@ function acoesDoDia_(data) {
 
   if (n === CONFIG.DIA_UTIL_ENVIO && !tem('envio')) {
     const ref = refMesAnterior_(data);
-    if (ref > refAtual_()) acoes.push({ tipo: 'envio', ref: ref });
+    if (ref > est.ref) acoes.push({ tipo: 'envio', ref: ref });
     else acoes.push({ tipo: 'envio', pular: `Envio automático pulado: a votação da sprint ${ref} já foi aberta.` });
   }
   if (n === CONFIG.DIA_UTIL_COBRANCA && !tem('cobranca')) {
-    if (!rodadaEncerrada_(data)) acoes.push({ tipo: 'cobranca' });
-    else acoes.push({ tipo: 'cobranca', pular: `Cobrança automática pulada: o prazo da sprint ${refAtual_()} terminou em ${prazoRodada_().split('-').reverse().join('/')}.` });
+    if (!encerrada) acoes.push({ tipo: 'cobranca' });
+    else acoes.push({ tipo: 'cobranca', pular: `Cobrança automática pulada: o prazo da sprint ${est.ref} terminou em ${est.prazo.split('-').reverse().join('/')}.` });
   }
   if (n === CONFIG.DIA_UTIL_APURACAO && data.getMonth() % 3 === 0 && !tem('apuracao')) {
     const tri = trimestreFechado_(data);
-    const feita = PropertiesService.getScriptProperties().getProperty('MVT_APURACAO_' + tri.chave);
+    const feita = apuradaEm(tri.chave);
     if (!feita) acoes.push({ tipo: 'apuracao', tri: tri });
     else acoes.push({ tipo: 'apuracao', pular: `Apuração automática pulada: ${tri.rotulo} já foi apurado oficialmente em ${feita}.` });
   }
@@ -260,7 +275,7 @@ function executarEtapaAutomatica_(nomeEtapa, fn) {
 /************************************************************
  * GERAÇÃO MENSAL (JIRA -> FORMS -> E-MAIL)
  ************************************************************/
-// ref (yyyy-MM) padrão = mês anterior; antecipacao = item de CONFIG.ANTECIPACOES
+// ref (yyyy-MM) padrão = mês anterior; antecipacao = item do calendário especial (aba Calendario)
 function executarGeracaoMensalCore_(modoTeste, ref, antecipacao) {
   ref = ref || refMesAnterior_(new Date());
   const ano = parseInt(ref.substring(0, 4), 10), mes = parseInt(ref.substring(5, 7), 10) - 1;
